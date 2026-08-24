@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use ChronoTRACE, please cite the associated paper."
+title: "ChronoTRACE: Prefix-Based EEG-to-Image Retrieval with Visual Layer Bank"
+authors:
+  - family-names: Wang
+    given-names: Zhongshi
+  - family-names: Wang
+    given-names: Zhifei
+  - family-names: Chen
+    given-names: Xiaobing
+  - family-names: Tian
+    given-names: Lixia
+date-released: 2026-08-24
+repository-code: "https://github.com/19140103/ChronoTRACE"
+license: MIT

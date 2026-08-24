@@ -1,0 +1,6 @@
+ChronoTRACE contains release code prepared for the paper
+"ChronoTRACE: Prefix-Based EEG-to-Image Retrieval with Visual Layer Bank".
+
+Some repository structure and utility code were adapted from an MIT-licensed
+NeuroBridge codebase. The original MIT copyright and permission notice are
+preserved in LICENSE.
