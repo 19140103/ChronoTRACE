@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use ChronoTRACE, please cite the associated paper."
-title: "ChronoTRACE: Prefix-Based EEG-to-Image Retrieval with Visual Layer Bank"
+message: "If you use CEVR, please cite the associated paper."
+title: "CEVR: EEG-to-Image Retrieval with Cumulative-Window EEG Representations and Multi-Level Visual Features"
 authors:
   - family-names: Wang
     given-names: Zhongshi
@@ -11,5 +11,5 @@ authors:
   - family-names: Tian
     given-names: Lixia
 date-released: 2026-08-24
-repository-code: "https://github.com/19140103/ChronoTRACE"
+repository-code: "https://github.com/19140103/CEVR"
 license: MIT

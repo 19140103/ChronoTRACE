@@ -1,20 +1,20 @@
-# ChronoTRACE
+# CEVR
 
-This repository contains the release code for **ChronoTRACE: Prefix-Based EEG-to-Image Retrieval with Visual Layer Bank**.
+This repository contains the release code for **CEVR: EEG-to-Image Retrieval with Cumulative-Window EEG Representations and Multi-Level Visual Features**.
 
-ChronoTRACE trains EEG-to-image retrieval models by preserving multiple nested EEG prefixes with one shared temporal encoder and aligning them to a fused visual target built from multiple frozen CLIP visual layers. The default configuration follows the paper setting on THINGS-EEG: 17 posterior/parietal/occipital channels, eight EEG prefix endpoints, eight CLIP ViT-B/32 visual layers, mean fusion on both branches, and a final-checkpoint evaluation protocol.
+CEVR trains EEG-to-image retrieval models with cumulative post-stimulus EEG windows and multi-level CLIP visual features extracted from selected frozen CLIP ViT-B/32 layers. Each EEG window spans samples from stimulus onset to its endpoint, so no window uses future-time EEG samples. The default configuration follows the paper setting on THINGS-EEG: 17 posterior/parietal/occipital channels, eight cumulative EEG windows, eight selected CLIP ViT-B/32 layers, mean fusion on both branches, and final-checkpoint evaluation.
 
 ## Main Results
 
 | Setting | Trainable params | Top-1 (%) | Top-5 (%) |
 | --- | ---: | ---: | ---: |
-| Final-state EEG readout | 12.50M | 76.65 | 95.15 |
-| ChronoTRACE | 12.50M | 78.80 | 96.55 |
+| Single full-window EEG embedding | 12.50M | 76.65 | 95.15 |
+| CEVR | 12.50M | 78.80 | 96.55 |
 | Deepest CLIP layer | 10.66M | 32.60 | 66.65 |
 | Deepest CLIP layer repeated 8 times | 12.50M | 33.10 | 67.85 |
-| Eight distinct CLIP layers | 12.50M | 78.80 | 96.55 |
+| Eight selected CLIP layers | 12.50M | 78.80 | 96.55 |
 
-The paired Top-1 gain of prefix fusion over the final-state readout is 2.15 percentage points across ten subjects (paired t-test p = 0.000461). The source CSV/JSON files used for paper tables and statistics are in `paper/source_data/`.
+The paired Top-1 gain of multi-window EEG fusion over the single full-window embedding is 2.15 percentage points across ten subjects (paired t-test p = 0.000461). The source CSV/JSON files used for paper tables and statistics are in `paper/source_data/`.
 
 ## Installation
 
@@ -28,7 +28,7 @@ Or use the Conda environment file:
 
 ```bash
 conda env create -f environment.yml
-conda activate chronotrace
+conda activate cevr
 ```
 
 The pinned PyTorch wheels target CUDA 12.6. For a different CUDA or CPU-only setup, install the matching PyTorch build from the official PyTorch index, then install the remaining packages.
@@ -47,7 +47,7 @@ data/things_eeg/preprocessed_eeg_npy/
   sub-10/test.npy
 ```
 
-The expected EEG array shape is `(objects, images, repeats, channels, time)`. ChronoTRACE averages repeats after selecting the 17 channels used in the paper:
+The expected EEG array shape is `(objects, images, repeats, channels, time)`. CEVR averages repeats after selecting the 17 channels used in the paper:
 
 ```text
 P7 P5 P3 P1 Pz P2 P4 P6 P8 PO7 PO3 POz PO4 PO8 O1 Oz O2
@@ -61,12 +61,12 @@ data/things_eeg/image_set/
   test_images/
 ```
 
-Then extract the CLIP ViT-B/32 visual-layer bank:
+Then extract the multi-level CLIP ViT-B/32 visual features:
 
 ```bash
-python scripts/extract_visual_layer_bank.py \
+python scripts/extract_multilevel_visual_features.py \
   --image-set-dir data/things_eeg/image_set \
-  --output-dir data/things_eeg/image_feature/ViT-B32-depth-bank-8 \
+  --output-dir data/things_eeg/image_feature/ViT-B32-multilevel-8 \
   --layers 1 2 4 5 7 8 10 12
 ```
 
@@ -81,8 +81,8 @@ python scripts/train_intra_subject.py \
   --config configs/main.json \
   --subject sub-01 \
   --eeg-data-dir data/things_eeg/preprocessed_eeg_npy \
-  --visual-bank-root data/things_eeg/image_feature/ViT-B32-depth-bank-8 \
-  --output-dir results/chronotrace_main
+  --visual-feature-root data/things_eeg/image_feature/ViT-B32-multilevel-8 \
+  --output-dir results/cevr_main
 ```
 
 Run all ten subjects on Windows PowerShell:
@@ -95,7 +95,7 @@ The default paper settings are:
 
 | Item | Value |
 | --- | --- |
-| EEG prefix endpoints | 25, 50, 75, 100, 125, 150, 200, 250 samples |
+| Cumulative EEG window endpoints | 25, 50, 75, 100, 125, 150, 200, 250 samples |
 | Sampling rate interpretation | 100, 200, 300, 400, 500, 600, 800, 1000 ms at 250 Hz |
 | EEG encoder | shared causal additive encoder |
 | Hidden dimension | 1024 |
@@ -109,15 +109,15 @@ The default paper settings are:
 
 ## Ablations
 
-Final-state EEG readout:
+Single full-window EEG control:
 
 ```bash
 python scripts/train_intra_subject.py \
-  --config configs/final_state_control.json \
+  --config configs/single_full_window_control.json \
   --subject sub-01 \
   --eeg-data-dir data/things_eeg/preprocessed_eeg_npy \
-  --visual-bank-root data/things_eeg/image_feature/ViT-B32-depth-bank-8 \
-  --output-dir results/chronotrace_final_state_control
+  --visual-feature-root data/things_eeg/image_feature/ViT-B32-multilevel-8 \
+  --output-dir results/cevr_single_full_window_control
 ```
 
 Visual-target controls:
@@ -127,21 +127,21 @@ python scripts/train_intra_subject.py \
   --config configs/visual_deepest.json \
   --subject sub-01 \
   --eeg-data-dir data/things_eeg/preprocessed_eeg_npy \
-  --visual-bank-root data/things_eeg/image_feature/ViT-B32-depth-bank-8 \
-  --output-dir results/chronotrace_visual_deepest
+  --visual-feature-root data/things_eeg/image_feature/ViT-B32-multilevel-8 \
+  --output-dir results/cevr_visual_deepest
 
 python scripts/train_intra_subject.py \
   --config configs/visual_deepest_repeat8.json \
   --subject sub-01 \
   --eeg-data-dir data/things_eeg/preprocessed_eeg_npy \
-  --visual-bank-root data/things_eeg/image_feature/ViT-B32-depth-bank-8 \
-  --output-dir results/chronotrace_visual_deepest_repeat8
+  --visual-feature-root data/things_eeg/image_feature/ViT-B32-multilevel-8 \
+  --output-dir results/cevr_visual_deepest_repeat8
 ```
 
 Or use:
 
 ```powershell
-.\scripts\run_ablation.ps1 -Variant final_state
+.\scripts\run_ablation.ps1 -Variant single_full_window
 .\scripts\run_ablation.ps1 -Variant visual_deepest
 .\scripts\run_ablation.ps1 -Variant visual_deepest_repeat8
 ```
@@ -166,10 +166,10 @@ results/<experiment>/<subject>/<run_name>/seed-<seed>/
 Run the lightweight structural checks:
 
 ```bash
-python tests/test_prefix_encoder.py
+python tests/test_cumulative_window_encoder.py
 ```
 
-The tests verify output shapes, prefix-only causality, final-state fusion behavior, and the paper parameter count of 12,499,521 trainable parameters.
+The tests verify output shapes, no-future cumulative-window behavior, single full-window fusion behavior, and the paper parameter count of 12,499,521 trainable parameters.
 
 ## Notes
 
@@ -178,8 +178,8 @@ The repository does not include THINGS-EEG data, extracted visual features, chec
 ## Citation
 
 ```bibtex
-@misc{wang2026chronotrace,
-  title = {ChronoTRACE: Prefix-Based EEG-to-Image Retrieval with Visual Layer Bank},
+@misc{wang2026cevr,
+  title = {CEVR: EEG-to-Image Retrieval with Cumulative-Window EEG Representations and Multi-Level Visual Features},
   author = {Wang, Zhongshi and Wang, Zhifei and Chen, Xiaobing and Tian, Lixia},
   year = {2026},
   note = {Manuscript}

@@ -14,11 +14,11 @@ from torch.utils.data import DataLoader
 from .data import (
     PairDataset,
     load_things_eeg,
-    load_visual_bank,
+    load_visual_representations,
     standardize_by_train,
     visual_targets_from_keys,
 )
-from .model import ChronoTRACEModel, VisualLayerBankProjector
+from .model import CEVRModel, MultiLevelVisualProjector
 from .utils import DEFAULT_CHANNELS, count_parameters, l2_normalize_np, seed_everything, write_csv, write_json
 
 
@@ -38,12 +38,12 @@ def deep_update(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
 
 def resolve_visual_dirs(config: dict[str, Any]) -> list[str]:
     data_cfg = config["data"]
-    if data_cfg.get("image_bank_dirs"):
-        return [str(Path(path)) for path in data_cfg["image_bank_dirs"]]
-    root = Path(data_cfg["visual_bank_root"])
+    if data_cfg.get("visual_feature_dirs"):
+        return [str(Path(path)) for path in data_cfg["visual_feature_dirs"]]
+    root = Path(data_cfg["visual_feature_root"])
     levels = [str(level) for level in data_cfg.get("visual_levels", [])]
     if not levels:
-        raise ValueError("Set data.image_bank_dirs or data.visual_bank_root plus data.visual_levels.")
+        raise ValueError("Set data.visual_feature_dirs or data.visual_feature_root plus data.visual_levels.")
     return [str(root / f"level-{level}") for level in levels]
 
 
@@ -80,7 +80,7 @@ def retrieval_metrics(pred: np.ndarray, target: np.ndarray) -> dict[str, float]:
 
 @torch.no_grad()
 def predict(
-    model: ChronoTRACEModel,
+    model: CEVRModel,
     dataset: PairDataset,
     device: torch.device,
     batch_size: int,
@@ -118,12 +118,12 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
     device = torch.device("cuda" if torch.cuda.is_available() and not bool(run_cfg.get("cpu", False)) else "cpu")
 
     subject = str(run_cfg["subject"])
-    run_name = str(run_cfg.get("run_name", "chronotrace"))
+    run_name = str(run_cfg.get("run_name", "cevr"))
     output_dir = Path(run_cfg.get("output_dir", "results")) / subject / run_name / f"seed-{seed}"
     output_dir.mkdir(parents=True, exist_ok=True)
     write_json(output_dir / "config.json", config)
 
-    image_train_bank, image_test_bank, visual_labels = load_visual_bank(resolve_visual_dirs(config))
+    image_train_features, image_test_features, visual_labels = load_visual_representations(resolve_visual_dirs(config))
     selected_channels = data_cfg.get("selected_channels", DEFAULT_CHANNELS)
     train_eeg, train_keys, test_eeg, test_keys = load_things_eeg(
         data_cfg["eeg_data_dir"],
@@ -137,18 +137,18 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         eeg_mean = np.zeros((1, train_eeg.shape[1], 1), dtype=np.float32)
         eeg_std = np.ones((1, train_eeg.shape[1], 1), dtype=np.float32)
 
-    train_visual = visual_targets_from_keys(image_train_bank, train_keys)
-    test_visual = visual_targets_from_keys(image_test_bank, test_keys)
+    train_visual = visual_targets_from_keys(image_train_features, train_keys)
+    test_visual = visual_targets_from_keys(image_test_features, test_keys)
     train_ds = PairDataset(train_eeg, train_visual, train_keys)
     test_ds = PairDataset(test_eeg, test_visual, test_keys)
 
     batch_size = int(train_cfg.get("batch_size", 1024))
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=True, num_workers=0)
 
-    model = ChronoTRACEModel(
+    model = CEVRModel(
         channels=int(train_eeg.shape[1]),
         embed_dim=int(model_cfg.get("embed_dim", 512)),
-        prefix_ends=[int(x) for x in model_cfg["prefix_ends"]],
+        window_ends=[int(x) for x in model_cfg["window_ends"]],
         additive_hidden_dim=int(model_cfg.get("additive_hidden_dim", 1024)),
         dropout=float(model_cfg.get("dropout", 0.1)),
         eeg_fusion_mode=str(model_cfg.get("eeg_fusion_mode", "mean")),
@@ -157,11 +157,11 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         num_heads=int(model_cfg.get("num_heads", 8)),
         num_slots=int(model_cfg.get("num_slots", 5)),
     ).to(device)
-    visual_projector = VisualLayerBankProjector(
-        image_dim=int(image_train_bank.shape[-1]),
+    visual_projector = MultiLevelVisualProjector(
+        image_dim=int(image_train_features.shape[-1]),
         embed_dim=int(model_cfg.get("embed_dim", 512)),
-        num_layers=int(image_train_bank.shape[0]),
-        fusion_indices=list(range(int(image_train_bank.shape[0]))),
+        num_layers=int(image_train_features.shape[0]),
+        fusion_indices=list(range(int(image_train_features.shape[0]))),
         parameter_matched_heads=bool(model_cfg.get("parameter_matched_heads", True)),
         num_relations=int(model_cfg.get("num_slots", 5)),
     ).to(device)
@@ -178,18 +178,18 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         float(train_cfg.get("min_lr", 1e-6)),
     )
 
-    current_test_bank = test_visual
+    current_test_features = test_visual
     summary: dict[str, Any] = {
         "subject": subject,
         "run_name": run_name,
         "device": str(device),
         "train_eeg_shape": list(train_eeg.shape),
         "test_eeg_shape": list(test_eeg.shape),
-        "image_train_bank_shape": list(image_train_bank.shape),
-        "image_test_bank_shape": list(image_test_bank.shape),
+        "image_train_features_shape": list(image_train_features.shape),
+        "image_test_features_shape": list(image_test_features.shape),
         "visual_level_labels": visual_labels,
         "selected_channels": list(selected_channels),
-        "prefix_ends": list(model.prefix_ends),
+        "window_ends": list(model.window_ends),
         "eeg_fusion_mode": model.eeg_fusion_mode,
         "visual_fusion_mode": "mean",
         "final_checkpoint_protocol": True,
@@ -216,11 +216,11 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         visual_projector.train()
         total_loss = 0.0
         batches = 0
-        for eeg_batch, visual_bank, _group in train_loader:
+        for eeg_batch, visual_features, _group in train_loader:
             eeg_batch = eeg_batch.to(device)
-            visual_bank = visual_bank.to(device)
+            visual_features = visual_features.to(device)
             eeg_output = model(eeg_batch)["current"]
-            visual_target, _projected = visual_projector(visual_bank)
+            visual_target, _projected = visual_projector(visual_features)
             loss = contrastive_loss(eeg_output, visual_target, temperature)
 
             optimizer.zero_grad(set_to_none=True)
@@ -240,7 +240,7 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         }
         if epoch == 1 or epoch % eval_every == 0 or epoch == epochs:
             pred = predict(model, test_ds, device, batch_size)
-            image_embed = visual_projector.encode_numpy(current_test_bank, device, batch_size)
+            image_embed = visual_projector.encode_numpy(current_test_features, device, batch_size)
             metrics = retrieval_metrics(pred, image_embed)
             row.update(metrics)
             if metrics["top1"] > best_top1:
@@ -256,7 +256,7 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
             )
 
     pred = predict(model, test_ds, device, batch_size)
-    image_embed = visual_projector.encode_numpy(current_test_bank, device, batch_size)
+    image_embed = visual_projector.encode_numpy(current_test_features, device, batch_size)
     metrics = retrieval_metrics(pred, image_embed)
     final_metrics = {
         **summary,
@@ -311,21 +311,21 @@ def config_from_args(args: argparse.Namespace) -> dict[str, Any]:
         overrides["run"]["dry_run"] = True
     if args.eeg_data_dir is not None:
         overrides["data"]["eeg_data_dir"] = args.eeg_data_dir
-    if args.visual_bank_root is not None:
-        overrides["data"]["visual_bank_root"] = args.visual_bank_root
-    if args.image_bank_dirs is not None:
-        overrides["data"]["image_bank_dirs"] = args.image_bank_dirs
+    if args.visual_feature_root is not None:
+        overrides["data"]["visual_feature_root"] = args.visual_feature_root
+    if args.visual_feature_dirs is not None:
+        overrides["data"]["visual_feature_dirs"] = args.visual_feature_dirs
     return deep_update(config, overrides)
 
 
 def build_argparser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Train ChronoTRACE for one THINGS-EEG subject.")
+    parser = argparse.ArgumentParser(description="Train CEVR for one THINGS-EEG subject.")
     parser.add_argument("--config", required=True, help="Path to a JSON config file.")
     parser.add_argument("--subject", default=None, help="Subject id, e.g. sub-01.")
     parser.add_argument("--run-name", default=None)
     parser.add_argument("--eeg-data-dir", default=None, help="Directory with info.json and sub-xx/train.npy/test.npy.")
-    parser.add_argument("--visual-bank-root", default=None, help="Directory containing level-xxx visual bank folders.")
-    parser.add_argument("--image-bank-dirs", nargs="+", default=None, help="Explicit visual bank level directories.")
+    parser.add_argument("--visual-feature-root", default=None, help="Directory containing level-xxx visual feature folders.")
+    parser.add_argument("--visual-feature-dirs", nargs="+", default=None, help="Explicit visual feature level directories.")
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--cpu", action="store_true")

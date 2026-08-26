@@ -183,7 +183,7 @@ def save_split(arrays: list[np.ndarray], output_dir: str | Path, label_start: in
 
 
 def build_argparser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Extract CLIP visual-layer-bank features.")
+    parser = argparse.ArgumentParser(description="Extract multi-level CLIP visual features.")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--backbone", default="ViT-B-32")
     parser.add_argument("--pretrained", default="openai")
@@ -195,7 +195,7 @@ def build_argparser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--cache-dir", default=None)
     parser.add_argument("--image-set-dir", default="data/things_eeg/image_set")
-    parser.add_argument("--output-dir", default="data/things_eeg/image_feature/ViT-B32-depth-bank-8")
+    parser.add_argument("--output-dir", default="data/things_eeg/image_feature/ViT-B32-multilevel-8")
     parser.add_argument(
         "--layers",
         nargs="+",

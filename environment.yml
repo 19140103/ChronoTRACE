@@ -1,4 +1,4 @@
-name: chronotrace
+name: cevr
 channels:
   - pytorch
   - nvidia

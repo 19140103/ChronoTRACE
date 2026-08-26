@@ -2,7 +2,7 @@ param(
     [string]$Subjects = "sub-01,sub-02,sub-03,sub-04,sub-05,sub-06,sub-07,sub-08,sub-09,sub-10",
     [string]$Config = "configs\main.json",
     [string]$DataRoot = "data\things_eeg",
-    [string]$OutputDir = "results\chronotrace_main",
+    [string]$OutputDir = "results\cevr_main",
     [int]$Seed = 20260815,
     [switch]$Cpu
 )
@@ -13,7 +13,7 @@ $Python = "python"
 $TrainScript = Join-Path $Root "scripts\train_intra_subject.py"
 $ConfigPath = Join-Path $Root $Config
 $EegDir = Join-Path $Root (Join-Path $DataRoot "preprocessed_eeg_npy")
-$VisualRoot = Join-Path $Root (Join-Path $DataRoot "image_feature\ViT-B32-depth-bank-8")
+$VisualRoot = Join-Path $Root (Join-Path $DataRoot "image_feature\ViT-B32-multilevel-8")
 $OutputRoot = Join-Path $Root $OutputDir
 
 New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
@@ -24,7 +24,7 @@ foreach ($Subject in $SubjectValues) {
         "--config", $ConfigPath,
         "--subject", $Subject,
         "--eeg-data-dir", $EegDir,
-        "--visual-bank-root", $VisualRoot,
+        "--visual-feature-root", $VisualRoot,
         "--output-dir", $OutputRoot,
         "--seed", "$Seed"
     )

@@ -11,24 +11,24 @@ from torch.utils.data import Dataset
 from .utils import write_json
 
 
-def load_visual_bank(bank_dirs: list[str | Path]) -> tuple[np.ndarray, np.ndarray, list[str]]:
+def load_visual_representations(feature_dirs: list[str | Path]) -> tuple[np.ndarray, np.ndarray, list[str]]:
     train_arrays = []
     test_arrays = []
     labels = []
-    for bank_dir in bank_dirs:
-        bank_path = Path(bank_dir)
-        train_path = bank_path / "image_train.npy"
-        test_path = bank_path / "image_test.npy"
+    for feature_dir in feature_dirs:
+        feature_path = Path(feature_dir)
+        train_path = feature_path / "image_train.npy"
+        test_path = feature_path / "image_test.npy"
         if not train_path.exists() or not test_path.exists():
-            raise FileNotFoundError(f"Missing image_train.npy/image_test.npy in {bank_path}")
+            raise FileNotFoundError(f"Missing image_train.npy/image_test.npy in {feature_path}")
         train_arrays.append(np.load(train_path, mmap_mode="r"))
         test_arrays.append(np.load(test_path, mmap_mode="r"))
-        labels.append(bank_path.name)
+        labels.append(feature_path.name)
 
     train_shapes = {tuple(array.shape) for array in train_arrays}
     test_shapes = {tuple(array.shape) for array in test_arrays}
     if len(train_shapes) != 1 or len(test_shapes) != 1:
-        raise ValueError(f"Inconsistent visual bank shapes: train={train_shapes}, test={test_shapes}")
+        raise ValueError(f"Inconsistent visual feature shapes: train={train_shapes}, test={test_shapes}")
 
     image_train = np.stack([np.asarray(array, dtype=np.float32) for array in train_arrays], axis=0)
     image_test = np.stack([np.asarray(array, dtype=np.float32) for array in test_arrays], axis=0)
@@ -73,7 +73,7 @@ def load_things_eeg(
         return averaged
 
     cache_key = hashlib.sha1("\0".join(selected_channels).encode("utf-8")).hexdigest()[:12]
-    cache_dir = subject_dir / "chronotrace_averaged_cache"
+    cache_dir = subject_dir / "cevr_averaged_cache"
     cache_train_path = cache_dir / f"train_{cache_key}.npy"
     cache_test_path = cache_dir / f"test_{cache_key}.npy"
     cache_meta_path = cache_dir / f"meta_{cache_key}.json"
@@ -133,10 +133,10 @@ def load_things_eeg(
     return train_eeg, train_keys, test_eeg, test_keys
 
 
-def visual_targets_from_keys(image_bank: np.ndarray, keys: np.ndarray) -> np.ndarray:
-    targets = np.empty((keys.shape[0], image_bank.shape[0], image_bank.shape[-1]), dtype=np.float32)
+def visual_targets_from_keys(image_features: np.ndarray, keys: np.ndarray) -> np.ndarray:
+    targets = np.empty((keys.shape[0], image_features.shape[0], image_features.shape[-1]), dtype=np.float32)
     for idx, (object_idx, image_idx) in enumerate(keys):
-        targets[idx] = image_bank[:, int(object_idx), int(image_idx), :]
+        targets[idx] = image_features[:, int(object_idx), int(image_idx), :]
     return targets
 
 
@@ -155,11 +155,11 @@ def standardize_by_train(
 
 
 class PairDataset(Dataset):
-    def __init__(self, eeg: np.ndarray, visual_bank: np.ndarray, keys: np.ndarray):
-        if eeg.shape[0] != visual_bank.shape[0]:
-            raise ValueError(f"EEG/visual size mismatch: {eeg.shape[0]} vs {visual_bank.shape[0]}")
+    def __init__(self, eeg: np.ndarray, visual_features: np.ndarray, keys: np.ndarray):
+        if eeg.shape[0] != visual_features.shape[0]:
+            raise ValueError(f"EEG/visual size mismatch: {eeg.shape[0]} vs {visual_features.shape[0]}")
         self.eeg = eeg
-        self.visual_bank = visual_bank
+        self.visual_features = visual_features
         self.keys = keys
 
     def __len__(self) -> int:
@@ -170,6 +170,6 @@ class PairDataset(Dataset):
         group = int(object_idx) * 1000 + int(image_idx)
         return (
             torch.from_numpy(self.eeg[index].astype(np.float32, copy=False)),
-            torch.from_numpy(self.visual_bank[index].astype(np.float32, copy=False)),
+            torch.from_numpy(self.visual_features[index].astype(np.float32, copy=False)),
             torch.tensor(group, dtype=torch.long),
         )

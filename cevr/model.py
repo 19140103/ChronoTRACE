@@ -8,7 +8,7 @@ import torch.nn.functional as F
 
 
 class SharedCausalAdditiveEncoder(nn.Module):
-    """Shared prefix encoder used by the ChronoTRACE experiments."""
+    """Shared cumulative-window encoder used by the CEVR experiments."""
 
     def __init__(
         self,
@@ -36,31 +36,31 @@ class SharedCausalAdditiveEncoder(nn.Module):
             nn.Dropout(dropout),
         )
         self.output_norm = nn.LayerNorm(hidden_dim)
-        self.shared_readout = nn.Linear(hidden_dim, embed_dim)
+        self.shared_projection = nn.Linear(hidden_dim, embed_dim)
 
-    def forward(self, eeg: torch.Tensor, prefix_ends: list[int]) -> torch.Tensor:
+    def forward(self, eeg: torch.Tensor, window_ends: list[int]) -> torch.Tensor:
         if eeg.ndim != 3:
             raise ValueError(f"Expected EEG shape (B,C,T), got {tuple(eeg.shape)}.")
-        if not prefix_ends:
-            raise ValueError("At least one EEG prefix endpoint is required.")
-        if min(prefix_ends) < 1 or max(prefix_ends) > eeg.shape[-1]:
-            raise ValueError(f"Invalid prefix endpoints {prefix_ends} for EEG length {eeg.shape[-1]}.")
-        if max(prefix_ends) > self.max_samples:
-            raise ValueError(f"Endpoint {max(prefix_ends)} exceeds configured max_samples={self.max_samples}.")
-        if any(left >= right for left, right in zip(prefix_ends, prefix_ends[1:])):
-            raise ValueError("EEG prefix endpoints must be strictly increasing.")
+        if not window_ends:
+            raise ValueError("At least one cumulative EEG window endpoint is required.")
+        if min(window_ends) < 1 or max(window_ends) > eeg.shape[-1]:
+            raise ValueError(f"Invalid window endpoints {window_ends} for EEG length {eeg.shape[-1]}.")
+        if max(window_ends) > self.max_samples:
+            raise ValueError(f"Endpoint {max(window_ends)} exceeds configured max_samples={self.max_samples}.")
+        if any(left >= right for left, right in zip(window_ends, window_ends[1:])):
+            raise ValueError("Cumulative EEG window endpoints must be strictly increasing.")
 
         cumulative = self.temporal_bias.unsqueeze(0).expand(eeg.shape[0], -1)
         states = []
         previous_end = 0
-        for end in prefix_ends:
+        for end in window_ends:
             segment = eeg[:, :, previous_end:end].transpose(1, 2).reshape(eeg.shape[0], -1)
             weights = self.temporal_weight[:, previous_end:end, :].reshape(self.hidden_dim, -1)
             cumulative = cumulative + F.linear(segment, weights)
             state = cumulative + self.state_update(cumulative)
             states.append(self.output_norm(state))
             previous_end = int(end)
-        return self.shared_readout(torch.stack(states, dim=1))
+        return self.shared_projection(torch.stack(states, dim=1))
 
 
 class ParameterMatchedSlotHeads(nn.Module):
@@ -91,12 +91,12 @@ class ParameterMatchedSlotHeads(nn.Module):
         return torch.stack([head(slots[:, idx, :]) for idx, head in enumerate(self.slot_heads)], dim=1)
 
 
-class ChronoTRACEModel(nn.Module):
+class CEVRModel(nn.Module):
     def __init__(
         self,
         channels: int = 17,
         embed_dim: int = 512,
-        prefix_ends: list[int] | None = None,
+        window_ends: list[int] | None = None,
         additive_hidden_dim: int = 1024,
         dropout: float = 0.1,
         eeg_fusion_mode: str = "mean",
@@ -106,7 +106,7 @@ class ChronoTRACEModel(nn.Module):
         num_slots: int = 5,
     ):
         super().__init__()
-        self.prefix_ends = [25, 50, 75, 100, 125, 150, 200, 250] if prefix_ends is None else [int(x) for x in prefix_ends]
+        self.window_ends = [25, 50, 75, 100, 125, 150, 200, 250] if window_ends is None else [int(x) for x in window_ends]
         self.eeg_fusion_mode = str(eeg_fusion_mode)
         if self.eeg_fusion_mode not in {"mean", "last"}:
             raise ValueError(f"Unknown eeg_fusion_mode: {self.eeg_fusion_mode}")
@@ -115,10 +115,10 @@ class ChronoTRACEModel(nn.Module):
             channels=channels,
             hidden_dim=additive_hidden_dim,
             embed_dim=embed_dim,
-            max_samples=max(self.prefix_ends),
+            max_samples=max(self.window_ends),
             dropout=dropout,
         )
-        self.prefix_heads = nn.ModuleList([nn.Identity() for _ in self.prefix_ends])
+        self.window_heads = nn.ModuleList([nn.Identity() for _ in self.window_ends])
         self.fusion = nn.Linear(embed_dim, embed_dim)
         self.slot_heads = (
             ParameterMatchedSlotHeads(embed_dim, num_heads, num_slots, dropout)
@@ -127,29 +127,29 @@ class ChronoTRACEModel(nn.Module):
         )
 
     def forward(self, eeg: torch.Tensor) -> dict[str, torch.Tensor | list[torch.Tensor]]:
-        prefix_tokens = self.encoder(eeg, self.prefix_ends)
-        prefix_outputs = [head(prefix_tokens[:, idx, :]) for idx, head in enumerate(self.prefix_heads)]
+        window_tokens = self.encoder(eeg, self.window_ends)
+        window_outputs = [head(window_tokens[:, idx, :]) for idx, head in enumerate(self.window_heads)]
         if self.eeg_fusion_mode == "last":
-            fused_input = prefix_tokens[:, -1, :]
+            fused_input = window_tokens[:, -1, :]
         else:
-            fused_input = prefix_tokens.mean(dim=1)
+            fused_input = window_tokens.mean(dim=1)
         current = self.fusion(fused_input)
         if self.slot_heads is not None and self.current_slot_weight != 0.0:
-            slots = self.slot_heads(prefix_tokens)
+            slots = self.slot_heads(window_tokens)
             current = current + self.current_slot_weight * slots[:, 2, :]
         return {
             "current": current,
-            "prefix_embeddings": prefix_tokens,
-            "prefix_outputs": prefix_outputs,
+            "window_embeddings": window_tokens,
+            "window_outputs": window_outputs,
         }
 
     def eeg_component_weights(self) -> list[float]:
         if self.eeg_fusion_mode == "last":
-            return [0.0] * (len(self.prefix_ends) - 1) + [1.0]
-        return [1.0 / len(self.prefix_ends)] * len(self.prefix_ends)
+            return [0.0] * (len(self.window_ends) - 1) + [1.0]
+        return [1.0 / len(self.window_ends)] * len(self.window_ends)
 
 
-class VisualLayerBankProjector(nn.Module):
+class MultiLevelVisualProjector(nn.Module):
     def __init__(
         self,
         image_dim: int = 512,
@@ -178,28 +178,28 @@ class VisualLayerBankProjector(nn.Module):
             self.stage_calibration_projector = None
             self.register_parameter("relation_level_logits", None)
 
-    def project_layers(self, bank: torch.Tensor) -> torch.Tensor:
-        if bank.ndim != 3:
-            raise ValueError(f"Expected visual bank shape (B,L,D), got {tuple(bank.shape)}.")
+    def project_layers(self, visual_features: torch.Tensor) -> torch.Tensor:
+        if visual_features.ndim != 3:
+            raise ValueError(f"Expected multi-level visual feature shape (B,L,D), got {tuple(visual_features.shape)}.")
         return torch.stack(
-            [projector(bank[:, idx, :]) for idx, projector in enumerate(self.level_projectors)],
+            [projector(visual_features[:, idx, :]) for idx, projector in enumerate(self.level_projectors)],
             dim=1,
         )
 
-    def forward(self, bank: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        projected = self.project_layers(bank)
+    def forward(self, visual_features: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        projected = self.project_layers(visual_features)
         indices = torch.tensor(self.fusion_indices, device=projected.device, dtype=torch.long)
         fused = projected.index_select(1, indices).mean(dim=1)
         return self.current_fusion_projector(fused), projected
 
     @torch.no_grad()
-    def encode_numpy(self, bank: torch.Tensor | "np.ndarray", device: torch.device, batch_size: int = 1024):
+    def encode_numpy(self, visual_features: torch.Tensor | "np.ndarray", device: torch.device, batch_size: int = 1024):
         import numpy as np
 
         self.eval()
         out = []
-        for start in range(0, bank.shape[0], batch_size):
-            chunk = torch.as_tensor(bank[start : start + batch_size], dtype=torch.float32, device=device)
+        for start in range(0, visual_features.shape[0], batch_size):
+            chunk = torch.as_tensor(visual_features[start : start + batch_size], dtype=torch.float32, device=device)
             fused, _ = self(chunk)
             out.append(fused.detach().cpu().numpy())
         return np.concatenate(out, axis=0).astype(np.float32, copy=False)
